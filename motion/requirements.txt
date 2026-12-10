@@ -1,0 +1,9 @@
+# Snowball Chaos - Motion Capture Dependencies (Mac Apple Silicon & Windows RTX)
+# Note: On Windows with RTX 5080 (Blackwell), install PyTorch with CUDA 12.8+ from pytorch.org:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+
+ultralytics>=8.3.0
+opencv-python>=4.10.0
+numpy>=1.26.0
+torch>=2.5.0
+torchvision>=0.20.0
