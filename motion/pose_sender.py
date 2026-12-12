@@ -62,6 +62,8 @@ LR_SWAP_PAIRS = [
 ]
 
 IDX_NOSE = 0
+IDX_L_EYE = 1
+IDX_R_EYE = 2
 IDX_L_SHOULDER = 5
 IDX_R_SHOULDER = 6
 IDX_L_ELBOW = 7
@@ -346,8 +348,8 @@ class ActionDetector:
     def __init__(
         self,
         conf_thresh: float = 0.15,
-        jump_enter_thresh: float = 0.20,
-        jump_exit_thresh: float = 0.09,
+        jump_enter_thresh: float = 0.17,
+        jump_exit_thresh: float = 0.08,
         jump_cooldown: float = 0.28,
         squat_enter_thresh: float = 0.24,
         squat_exit_thresh: float = 0.14,
@@ -365,6 +367,8 @@ class ActionDetector:
 
         self.state = ActionState()
         self._last_jump_time = -10.0
+        self._recent_up_vel = 0.0
+        self._squat_since = -1.0
         self._prev_body_y: Optional[float] = None
         self._prev_t: Optional[float] = None
 
@@ -381,6 +385,7 @@ class ActionDetector:
         self.state.baseline_y = None
         self.state.body_y = None
         self._prev_body_y = None
+        self._squat_since = -1.0
 
     def _valid(self, conf: np.ndarray, idx: int) -> bool:
         return float(conf[idx]) >= self.conf_thresh
@@ -388,7 +393,11 @@ class ActionDetector:
     def _estimate_body_anchor(
         self, xy: np.ndarray, conf: np.ndarray
     ) -> Tuple[Optional[float], float]:
-        """Returns (body_y, torso_scale) normalized to [0..1]."""
+        """Returns (head_anchor_y, torso_scale) normalized to [0..1].
+
+        Uses head (nose/eyes) as primary vertical anchor so arm raises, shoulder
+        shrugs, and hip edge-clipping never cause false jump triggers.
+        """
         has_ls, has_rs = self._valid(conf, IDX_L_SHOULDER), self._valid(conf, IDX_R_SHOULDER)
         has_lh, has_rh = self._valid(conf, IDX_L_HIP), self._valid(conf, IDX_R_HIP)
 
@@ -410,23 +419,47 @@ class ActionDetector:
         elif has_rh:
             hip_y = float(xy[IDX_R_HIP, 1])
 
-        # Update torso scale smoothly
-        measured_scale: Optional[float] = None
-        if shoulder_y is not None and hip_y is not None and hip_y > shoulder_y:
-            measured_scale = max(0.08, min(0.65, hip_y - shoulder_y))
-        elif shoulder_x_span is not None and shoulder_x_span > 0.04:
-            measured_scale = max(0.08, min(0.65, shoulder_x_span * 1.45))
+        head_pts = [
+            float(xy[idx, 1])
+            for idx in (IDX_NOSE, IDX_L_EYE, IDX_R_EYE)
+            if self._valid(conf, idx)
+        ]
+        head_y: Optional[float] = (sum(head_pts) / len(head_pts)) if head_pts else None
 
-        if measured_scale is not None:
-            self.state.torso_scale = 0.85 * self.state.torso_scale + 0.15 * measured_scale
-
-        # Prefer hip anchor; fall back to shoulder + torso_scale or nose
-        if hip_y is not None:
-            return hip_y, self.state.torso_scale
+        # Freeze torso_scale updates while slashing or raising hands above shoulders
+        arms_raised = False
         if shoulder_y is not None:
-            return shoulder_y + self.state.torso_scale, self.state.torso_scale
-        if self._valid(conf, IDX_NOSE):
-            return float(xy[IDX_NOSE, 1]) + 1.4 * self.state.torso_scale, self.state.torso_scale
+            if self._valid(conf, IDX_L_WRIST) and float(xy[IDX_L_WRIST, 1]) <= shoulder_y + 0.05:
+                arms_raised = True
+            if self._valid(conf, IDX_R_WRIST) and float(xy[IDX_R_WRIST, 1]) <= shoulder_y + 0.05:
+                arms_raised = True
+        arms_neutral = (
+            not arms_raised
+            and not self.state.left_slash
+            and not self.state.right_slash
+            and self.state.left_speed < 0.6
+            and self.state.right_speed < 0.6
+        )
+
+        if arms_neutral:
+            measured_scale: Optional[float] = None
+            if shoulder_y is not None and hip_y is not None and (hip_y - shoulder_y) > 0.10:
+                measured_scale = max(0.10, min(0.65, hip_y - shoulder_y))
+            elif shoulder_x_span is not None and shoulder_x_span > 0.05:
+                measured_scale = max(0.10, min(0.65, shoulder_x_span * 1.45))
+            elif head_y is not None and shoulder_y is not None and (shoulder_y - head_y) > 0.04:
+                measured_scale = max(0.10, min(0.65, (shoulder_y - head_y) * 2.2))
+
+            if measured_scale is not None:
+                self.state.torso_scale = 0.88 * self.state.torso_scale + 0.12 * measured_scale
+
+        # Primary vertical anchor: head_y (immune to shoulder shrug & hip clipping)
+        if head_y is not None:
+            return head_y, self.state.torso_scale
+        if shoulder_y is not None:
+            return shoulder_y - 0.45 * self.state.torso_scale, self.state.torso_scale
+        if hip_y is not None:
+            return hip_y - 1.45 * self.state.torso_scale, self.state.torso_scale
         return None, self.state.torso_scale
 
     def _compute_wrist_kinematics(
@@ -514,10 +547,19 @@ class ActionDetector:
             up_disp = (self.state.baseline_y - body_y) / scale
             down_disp = (body_y - self.state.baseline_y) / scale
 
-            # Jump state machine with hysteresis + cooldown
+            up_vel = 0.0
+            body_vel = 0.0
+            if self._prev_body_y is not None and self._prev_t is not None:
+                dt = max(t - self._prev_t, 1e-4)
+                up_vel = (self._prev_body_y - body_y) / (scale * dt)
+                body_vel = abs(up_vel)
+            self._recent_up_vel = max(up_vel, self._recent_up_vel * 0.78)
+
+            # Jump state machine with hysteresis + recent takeoff impulse + cooldown
             if not self.state.is_airborne:
                 if (
                     up_disp >= self.jump_enter_thresh
+                    and (self._recent_up_vel >= 0.35 or up_disp >= 0.28)
                     and (t - self._last_jump_time) >= self.jump_cooldown
                     and not self.state.is_squatting
                 ):
@@ -525,6 +567,7 @@ class ActionDetector:
                     self.state.jump_count += 1
                     self.state.jump_event = True
                     self._last_jump_time = t
+                    self._recent_up_vel = 0.0
             else:
                 if up_disp <= self.jump_exit_thresh:
                     self.state.is_airborne = False
@@ -533,20 +576,23 @@ class ActionDetector:
                     self.state.is_airborne = False
                     self.state.baseline_y = body_y
 
-            # Squat state machine with hysteresis
+            # Squat state machine with hysteresis + camera-move self-heal
+
             if not self.state.is_squatting:
                 if down_disp >= self.squat_enter_thresh and not self.state.is_airborne:
                     self.state.is_squatting = True
+                    self._squat_since = t
             else:
                 if down_disp <= self.squat_exit_thresh:
                     self.state.is_squatting = False
+                    self._squat_since = -1.0
+                elif self._squat_since > 0.0 and (t - self._squat_since) > 3.5 and body_vel < 0.20:
+                    # Self-heal if camera tripod tilted upward making standing look lower
+                    self.state.is_squatting = False
+                    self._squat_since = -1.0
+                    self.state.baseline_y = body_y
 
             # Slowly adapt standing baseline only when stationary & upright
-            body_vel = 0.0
-            if self._prev_body_y is not None and self._prev_t is not None:
-                dt = max(t - self._prev_t, 1e-4)
-                body_vel = abs(body_y - self._prev_body_y) / (scale * dt)
-
             if not self.state.is_airborne and not self.state.is_squatting and body_vel < 0.35:
                 self.state.baseline_y = 0.97 * self.state.baseline_y + 0.03 * body_y
 

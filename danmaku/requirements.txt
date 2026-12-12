@@ -1,0 +1,6 @@
+# Snowball Chaos - Danmaku & Gift Bridge Dependencies
+# Note: Twitch read-only chat & TikFinity/Streamer.bot HTTP webhook work out-of-the-box with Python stdlib!
+# Install TikTokLive & twitchio when connecting directly via Python:
+
+TikTokLive>=6.2.0
+twitchio>=2.10.0

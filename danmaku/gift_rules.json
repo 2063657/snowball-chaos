@@ -1,0 +1,28 @@
+{
+  "chat_keywords": {
+    "snowball": ["!snow", "!snowball", "snow", "snowball", "❄️", "⛄", "雪球"],
+    "gift": ["!gift", "!present", "gift", "merry christmas", "xmas", "🎁", "🎄", "礼盒"],
+    "coal": ["!coal", "coal", "naughty", "🪨", "💣", "煤球"],
+    "blizzard": ["!blizzard", "!freeze", "blizzard", "🌨️", "暴风雪"]
+  },
+  "tiktok_gift_names": {
+    "rose": { "type": "gift", "count": 1 },
+    "tiktok": { "type": "snowball", "count": 1 },
+    "ice cream cone": { "type": "snowball", "count": 2 },
+    "gg": { "type": "coal", "count": 1 },
+    "finger heart": { "type": "gift", "count": 3 },
+    "doughnut": { "type": "snowball", "count": 5 },
+    "hand hearts": { "type": "blizzard", "count": 1 },
+    "corgi": { "type": "blizzard", "count": 2 },
+    "money gun": { "type": "blizzard", "count": 2 },
+    "galaxy": { "type": "blizzard", "count": 3 }
+  },
+  "diamond_tiers": [
+    { "min_diamonds": 100, "type": "blizzard", "count": 2 },
+    { "min_diamonds": 20, "type": "blizzard", "count": 1 },
+    { "min_diamonds": 5, "type": "gift", "count": 3 },
+    { "min_diamonds": 1, "type": "snowball", "count": 1 }
+  ],
+  "likes_per_gift": 100,
+  "chat_cooldown_per_user_sec": 2.5
+}
