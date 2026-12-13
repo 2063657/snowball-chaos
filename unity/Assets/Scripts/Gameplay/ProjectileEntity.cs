@@ -1,5 +1,5 @@
-using System.Collections.Generic;
 using UnityEngine;
+using SnowballChaos.Core;
 
 namespace SnowballChaos.Gameplay
 {
@@ -11,12 +11,13 @@ namespace SnowballChaos.Gameplay
     }
 
     /// <summary>
-    /// Flying 3D projectile (Snowball, Christmas Gift Box, Black Coal) moving toward the camera plane.
+    /// Flying 3D projectile (Snowball, Christmas Gift Box, Black Coal) moving toward the camera plane,
+    /// with soft HDR bokeh burst explosions on impact/slash.
     /// </summary>
     public class ProjectileEntity : MonoBehaviour
     {
         public ProjectileKind Kind { get; private set; }
-        public float HitRadius { get; private set; } = 0.35f;
+        public float HitRadius { get; private set; } = 0.36f;
         public bool IsConsumed { get; private set; }
 
         private Vector3 _velocity;
@@ -46,7 +47,7 @@ namespace SnowballChaos.Gameplay
             _spawner = spawner;
             _targetCamera = targetCamera;
             _spinAxis = Random.onUnitSphere;
-            _spinSpeed = Random.Range(90f, 240f);
+            _spinSpeed = Random.Range(95f, 235f);
             IsConsumed = false;
             _spawner?.RegisterProjectile(this);
         }
@@ -78,24 +79,38 @@ namespace SnowballChaos.Gameplay
                 case ProjectileKind.GiftBox:
                     IsConsumed = true;
                     _gameManager?.NotifyGiftSlashed(transform.position, strongSlash);
-                    SpawnBurstParticles(new Color(1f, 0.25f, 0.2f), new Color(1f, 0.85f, 0.2f), 26);
+                    SpawnHdrBurstParticles(
+                        new Color(1f, 0.92f, 0.35f, 1f),
+                        new Color(1f, 0.25f, 0.35f, 1f),
+                        hdrTint: new Color(2.4f, 1.7f, 0.7f, 1f),
+                        count: 42
+                    );
                     Destroy(gameObject);
                     break;
 
                 case ProjectileKind.Coal:
                     IsConsumed = true;
                     _gameManager?.NotifyCoalSlashed(transform.position);
-                    SpawnBurstParticles(new Color(0.18f, 0.18f, 0.2f), new Color(0.45f, 0.25f, 0.15f), 20);
+                    SpawnHdrBurstParticles(
+                        new Color(1f, 0.38f, 0.08f, 1f),
+                        new Color(0.3f, 0.25f, 0.25f, 0.9f),
+                        hdrTint: new Color(2.5f, 0.8f, 0.2f, 1f),
+                        count: 34
+                    );
                     Destroy(gameObject);
                     break;
 
                 case ProjectileKind.Snowball:
-                    // Fast slash can parry a snowball; slow touch still deflects/scatters lightly
                     if (strongSlash)
                     {
                         IsConsumed = true;
                         _gameManager?.NotifySnowballParried(transform.position);
-                        SpawnBurstParticles(Color.white, new Color(0.65f, 0.9f, 1f), 22);
+                        SpawnHdrBurstParticles(
+                            Color.white,
+                            new Color(0.50f, 0.90f, 1f, 1f),
+                            hdrTint: new Color(1.5f, 2.1f, 2.8f, 1f),
+                            count: 38
+                        );
                         Destroy(gameObject);
                     }
                     break;
@@ -112,26 +127,31 @@ namespace SnowballChaos.Gameplay
                 bool hitPlayer = _gameManager.CheckSnowballHitPlayer(new Vector2(vp.x, vp.y));
                 if (hitPlayer)
                 {
-                    SpawnBurstParticles(Color.white, new Color(0.55f, 0.85f, 1f), 32);
+                    SpawnHdrBurstParticles(
+                        Color.white,
+                        new Color(0.45f, 0.88f, 1f, 1f),
+                        hdrTint: new Color(1.4f, 2.0f, 2.6f, 1f),
+                        count: 48
+                    );
                 }
             }
 
             Destroy(gameObject);
         }
 
-        private void SpawnBurstParticles(Color colA, Color colB, int count)
+        private void SpawnHdrBurstParticles(Color colA, Color colB, Color hdrTint, int count)
         {
-            GameObject fx = new GameObject($"{Kind}_Burst");
+            GameObject fx = new GameObject($"{Kind}_HdrBurst");
             fx.transform.position = transform.position;
 
             ParticleSystem ps = fx.AddComponent<ParticleSystem>();
             var main = ps.main;
-            main.duration = 0.6f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.7f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(2.5f, 6.5f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.16f);
+            main.duration = 0.75f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.75f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, 7.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.24f);
             main.startColor = new ParticleSystem.MinMaxGradient(colA, colB);
-            main.gravityModifier = 0.8f;
+            main.gravityModifier = 0.75f;
             main.loop = false;
 
             var emission = ps.emission;
@@ -140,13 +160,24 @@ namespace SnowballChaos.Gameplay
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.15f;
+            shape.radius = 0.14f;
+
+            var sizeOverLife = ps.sizeOverLifetime;
+            sizeOverLife.enabled = true;
+            sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0f));
 
             var psr = ps.GetComponent<ParticleSystemRenderer>();
-            Shader s = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
-            psr.material = new Material(s);
+            psr.material = ProceduralVfxFactory.CreateGlowParticleMaterial(hdrTint, additive: true);
 
-            Destroy(fx, 1.5f);
+            // Brief flash point light for impact punch
+            Light flash = fx.AddComponent<Light>();
+            flash.type = LightType.Point;
+            flash.color = colA;
+            flash.range = 4.5f;
+            flash.intensity = 3.5f;
+
+            Destroy(flash, 0.12f);
+            Destroy(fx, 1.4f);
         }
     }
 }

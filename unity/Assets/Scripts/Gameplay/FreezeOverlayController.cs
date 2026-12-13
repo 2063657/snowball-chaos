@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.UI;
+using SnowballChaos.Core;
 using SnowballChaos.Motion;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -8,7 +9,7 @@ using UnityEngine.InputSystem;
 namespace SnowballChaos.Gameplay
 {
     /// <summary>
-    /// Displays an icy screen freeze overlay when hit by a Snowball, requiring the streamer
+    /// Displays a crystalline ice-spike vignette border when hit by a Snowball, requiring the streamer
     /// to jump 3 times (via MotionUdpReceiver jump_count deltas or Space key in Play Mode) to unfreeze.
     /// </summary>
     public class FreezeOverlayController : MonoBehaviour
@@ -20,8 +21,8 @@ namespace SnowballChaos.Gameplay
 
         [Header("Freeze Rules")]
         [SerializeField] private int requiredJumps = 3;
-        [SerializeField] private float maxFrostAlpha = 0.72f;
-        [SerializeField] private Color frostColor = new Color(0.62f, 0.90f, 1.0f, 0.72f);
+        [SerializeField] private float maxFrostAlpha = 0.92f;
+        [SerializeField] private Color frostColor = new Color(0.80f, 0.96f, 1.0f, 0.92f);
 
         private int _jumpsRemaining;
         private float _currentAlpha;
@@ -53,6 +54,12 @@ namespace SnowballChaos.Gameplay
 
         private void Start()
         {
+            if (frostOverlayImage != null)
+            {
+                // Apply procedural jagged ice-crystal border sprite (keeps center clear for streamer!)
+                frostOverlayImage.sprite = ProceduralVfxFactory.GetFrostVignetteSprite();
+                frostOverlayImage.type = Image.Type.Simple;
+            }
             ApplyVisuals(0f, false);
         }
 
@@ -60,7 +67,6 @@ namespace SnowballChaos.Gameplay
         {
             if (IsFrozen)
             {
-                // Re-hit resets jumps back to 3 for chaos!
                 _jumpsRemaining = requiredJumps;
                 _shakeTimer = 0.25f;
                 UpdateBannerText();
@@ -69,7 +75,7 @@ namespace SnowballChaos.Gameplay
 
             IsFrozen = true;
             _jumpsRemaining = requiredJumps;
-            _shakeTimer = 0.3f;
+            _shakeTimer = 0.32f;
             UpdateBannerText();
             OnFreezeStarted?.Invoke();
         }
@@ -79,7 +85,7 @@ namespace SnowballChaos.Gameplay
             if (!IsFrozen || jumpDelta <= 0) return;
 
             _jumpsRemaining = Mathf.Max(0, _jumpsRemaining - jumpDelta);
-            _shakeTimer = 0.18f;
+            _shakeTimer = 0.20f;
             OnFreezeJumpProgress?.Invoke(_jumpsRemaining);
 
             if (_jumpsRemaining <= 0)
@@ -108,7 +114,7 @@ namespace SnowballChaos.Gameplay
 #endif
 
             float targetAlpha = IsFrozen
-                ? maxFrostAlpha * Mathf.Lerp(0.35f, 1f, (float)_jumpsRemaining / Mathf.Max(1, requiredJumps))
+                ? maxFrostAlpha * Mathf.Lerp(0.42f, 1f, (float)_jumpsRemaining / Mathf.Max(1, requiredJumps))
                 : 0f;
 
             _currentAlpha = Mathf.Lerp(_currentAlpha, targetAlpha, Time.deltaTime * 10f);
@@ -116,9 +122,9 @@ namespace SnowballChaos.Gameplay
 
             if (freezeBannerText != null && IsFrozen)
             {
-                float pulse = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 8f);
+                float pulse = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 8.5f);
                 Vector3 jitter = _shakeTimer > 0f
-                    ? new Vector3(Random.Range(-10f, 10f), Random.Range(-10f, 10f), 0f)
+                    ? new Vector3(Random.Range(-12f, 12f), Random.Range(-12f, 12f), 0f)
                     : Vector3.zero;
                 if (_shakeTimer > 0f) _shakeTimer -= Time.deltaTime;
                 freezeBannerText.rectTransform.localScale = Vector3.one * pulse;
@@ -136,8 +142,14 @@ namespace SnowballChaos.Gameplay
             }
 
             int done = requiredJumps - _jumpsRemaining;
+            string bars = "";
+            for (int i = 0; i < requiredJumps; i++)
+            {
+                bars += i < done ? "[★] " : "[  ] ";
+            }
+
             freezeBannerText.gameObject.SetActive(true);
-            freezeBannerText.text = $"FROZEN!\nJUMP {requiredJumps} TIMES TO THAW\n({done} / {requiredJumps})";
+            freezeBannerText.text = $"FROZEN!\nJUMP {requiredJumps} TIMES!\n{bars.Trim()}";
         }
 
         private void ApplyVisuals(float alpha, bool showBanner)

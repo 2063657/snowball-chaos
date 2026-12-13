@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using SnowballChaos.Core;
 using SnowballChaos.Motion;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -8,8 +9,8 @@ using UnityEngine.InputSystem;
 namespace SnowballChaos.Gameplay
 {
     /// <summary>
-    /// Drives left and right Candy Cane Lightsabers from MotionUdpReceiver wrist/elbow landmarks,
-    /// with swept collision checks against flying projectiles and mouse fallback when UDP is offline.
+    /// Drives left and right HDR Candy Cane Lightsabers (spiral barber-pole stripes, glowing core,
+    /// curved J-hook, dynamic point light, and silky additive glow trail) from MotionUdpReceiver.
     /// </summary>
     public class CandyCaneSaberController : MonoBehaviour
     {
@@ -22,8 +23,8 @@ namespace SnowballChaos.Gameplay
         [SerializeField] private float saberPlaneDistance = 2.4f;
         [SerializeField] private float positionLerpSpeed = 28f;
         [SerializeField] private float minKeypointConf = 0.15f;
-        [SerializeField] private float saberLength = 0.95f;
-        [SerializeField] private float saberHitRadius = 0.24f;
+        [SerializeField] private float saberLength = 0.96f;
+        [SerializeField] private float saberHitRadius = 0.25f;
         [SerializeField] private bool useMouseFallbackWhenOffline = true;
 
         private SaberHand _leftSaber;
@@ -35,7 +36,9 @@ namespace SnowballChaos.Gameplay
             public Transform Root;
             public Transform BladeTip;
             public TrailRenderer Trail;
-            public Renderer[] StripeRenderers;
+            public Material OuterSpiralMat;
+            public Light SaberLight;
+            public ParticleSystem SlashSparks;
             public Color AccentColor;
             public Vector3 PrevHilt;
             public Vector3 PrevTip;
@@ -43,6 +46,7 @@ namespace SnowballChaos.Gameplay
             public bool IsVisible;
             public bool IsSlashing;
             public float Speed;
+            public float ScrollOffset;
         }
 
         private void Start()
@@ -51,71 +55,153 @@ namespace SnowballChaos.Gameplay
             if (motionReceiver == null) motionReceiver = FindAnyObjectByType<MotionUdpReceiver>();
             if (projectileSpawner == null) projectileSpawner = FindAnyObjectByType<ProjectileSpawner>();
 
-            _leftSaber = CreateProceduralSaber("LeftCandyCaneSaber", new Color(1f, 0.22f, 0.28f));
-            _rightSaber = CreateProceduralSaber("RightCandyCaneSaber", new Color(0.2f, 0.95f, 0.45f));
+            _leftSaber = CreateCandyCaneSaber("LeftCandyCaneSaber", new Color(1f, 0.18f, 0.28f));
+            _rightSaber = CreateCandyCaneSaber("RightCandyCaneSaber", new Color(0.18f, 1.0f, 0.52f));
         }
 
-        private SaberHand CreateProceduralSaber(string objName, Color glowColor)
+        private SaberHand CreateCandyCaneSaber(string objName, Color glowColor)
         {
             GameObject root = new GameObject(objName);
             root.transform.SetParent(transform, false);
 
-            // Hilt
-            GameObject hilt = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            hilt.name = "Hilt";
-            Destroy(hilt.GetComponent<Collider>());
-            hilt.transform.SetParent(root.transform, false);
-            hilt.transform.localScale = new Vector3(0.055f, 0.11f, 0.055f);
-            hilt.transform.localPosition = new Vector3(0f, 0f, 0f);
-            SetUnlitOrLitColor(hilt.GetComponent<Renderer>(), new Color(0.15f, 0.16f, 0.2f), Color.black);
+            // 1. Ornate Christmas Hilt (Pine green grip + Golden crossguard & pommel)
+            Material goldMat = ProceduralVfxFactory.CreateLitMaterial(
+                new Color(1f, 0.82f, 0.22f), glowColor * 0.45f, smoothness: 0.9f, metallic: 0.85f
+            );
+            Material gripMat = ProceduralVfxFactory.CreateLitMaterial(
+                new Color(0.08f, 0.32f, 0.18f), Color.black, smoothness: 0.55f, metallic: 0.2f
+            );
 
-            // Candy-cane striped glowing blade segments
-            int segments = 6;
-            float segLen = saberLength / segments;
-            var renderers = new Renderer[segments];
-            for (int i = 0; i < segments; i++)
+            GameObject grip = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Destroy(grip.GetComponent<Collider>());
+            grip.transform.SetParent(root.transform, false);
+            grip.transform.localScale = new Vector3(0.052f, 0.11f, 0.052f);
+            grip.GetComponent<Renderer>().material = gripMat;
+
+            GameObject guardRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Destroy(guardRing.GetComponent<Collider>());
+            guardRing.transform.SetParent(root.transform, false);
+            guardRing.transform.localPosition = new Vector3(0f, 0.11f, 0f);
+            guardRing.transform.localScale = new Vector3(0.115f, 0.018f, 0.115f);
+            guardRing.GetComponent<Renderer>().material = goldMat;
+
+            GameObject pommel = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(pommel.GetComponent<Collider>());
+            pommel.transform.SetParent(root.transform, false);
+            pommel.transform.localPosition = new Vector3(0f, -0.115f, 0f);
+            pommel.transform.localScale = Vector3.one * 0.075f;
+            pommel.GetComponent<Renderer>().material = goldMat;
+
+            // 2. White-Hot HDR Inner Plasma Core (drives URP Bloom)
+            GameObject core = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            core.name = "PlasmaCore";
+            Destroy(core.GetComponent<Collider>());
+            core.transform.SetParent(root.transform, false);
+            core.transform.localPosition = new Vector3(0f, 0.12f + saberLength * 0.5f, 0f);
+            core.transform.localScale = new Vector3(0.026f, saberLength * 0.5f, 0.026f);
+            core.GetComponent<Renderer>().material = ProceduralVfxFactory.CreateLitMaterial(
+                Color.white, Color.white * 2.4f + glowColor * 1.8f, smoothness: 1.0f
+            );
+
+            // 3. Spiral Candy-Cane Striped Outer Blade Sheath
+            GameObject sheath = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            sheath.name = "CandySpiralSheath";
+            Destroy(sheath.GetComponent<Collider>());
+            sheath.transform.SetParent(root.transform, false);
+            sheath.transform.localPosition = new Vector3(0f, 0.12f + saberLength * 0.5f, 0f);
+            sheath.transform.localScale = new Vector3(0.050f, saberLength * 0.5f, 0.050f);
+            Material spiralMat = ProceduralVfxFactory.CreateLitMaterial(
+                Color.white,
+                glowColor * 1.65f,
+                smoothness: 0.92f,
+                metallic: 0.15f,
+                albedoTex: ProceduralVfxFactory.GetCandyCaneStripeTexture()
+            );
+            sheath.GetComponent<Renderer>().material = spiralMat;
+
+            // 4. Curved Candy Cane J-Hook Arc at the Tip
+            float hookRadius = 0.085f;
+            int hookSteps = 7;
+            Vector3 hookCenter = new Vector3(hookRadius, 0.12f + saberLength, 0f);
+            GameObject tipObj = null;
+            for (int i = 0; i < hookSteps; i++)
             {
-                GameObject seg = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                seg.name = $"BladeSeg_{i}";
-                Destroy(seg.GetComponent<Collider>());
-                seg.transform.SetParent(root.transform, false);
-                seg.transform.localScale = new Vector3(0.042f, segLen * 0.5f, 0.042f);
-                seg.transform.localPosition = new Vector3(0f, 0.11f + (i + 0.5f) * segLen, 0f);
+                float t = (float)i / (hookSteps - 1);
+                float angle = Mathf.Lerp(Mathf.PI, 0.05f, t); // 180 deg -> 0 deg arch
+                Vector3 pos = hookCenter + new Vector3(Mathf.Cos(angle) * hookRadius, Mathf.Sin(angle) * hookRadius, 0f);
 
-                bool isRed = (i % 2 == 0);
-                Color baseCol = isRed ? new Color(0.95f, 0.12f, 0.18f) : new Color(0.98f, 0.98f, 1f);
-                Color emCol = isRed ? glowColor * 2.2f : Color.white * 1.1f;
-                Renderer r = seg.GetComponent<Renderer>();
-                SetUnlitOrLitColor(r, baseCol, emCol);
-                renderers[i] = r;
+                GameObject bead = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(bead.GetComponent<Collider>());
+                bead.transform.SetParent(root.transform, false);
+                bead.transform.localPosition = pos;
+                bead.transform.localScale = Vector3.one * Mathf.Lerp(0.052f, 0.042f, t);
+                bool redBead = (i % 2 == 0);
+                bead.GetComponent<Renderer>().material = ProceduralVfxFactory.CreateLitMaterial(
+                    redBead ? new Color(0.96f, 0.10f, 0.18f) : Color.white,
+                    redBead ? glowColor * 2.2f : Color.white * 1.6f
+                );
+
+                if (i == 2)
+                {
+                    bead.name = "BladeApexTip";
+                    tipObj = bead;
+                }
             }
 
-            // Curved Candy Cane Hook at the tip
-            GameObject tipObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            tipObj.name = "BladeTip";
-            Destroy(tipObj.GetComponent<Collider>());
-            tipObj.transform.SetParent(root.transform, false);
-            tipObj.transform.localScale = Vector3.one * 0.075f;
-            tipObj.transform.localPosition = new Vector3(0f, 0.11f + saberLength, 0f);
-            SetUnlitOrLitColor(tipObj.GetComponent<Renderer>(), Color.white, glowColor * 2.5f);
+            // 5. Dynamic Point Light for illuminating nearby gifts & snowballs
+            GameObject lightGo = new GameObject("SaberGlowLight");
+            lightGo.transform.SetParent(tipObj.transform, false);
+            Light ptLight = lightGo.AddComponent<Light>();
+            ptLight.type = LightType.Point;
+            ptLight.color = glowColor;
+            ptLight.range = 2.8f;
+            ptLight.intensity = 1.6f;
 
-            // Trail Renderer attached to tip
+            // 6. Silky Additive Glow Ribbon Trail
             TrailRenderer trail = tipObj.AddComponent<TrailRenderer>();
-            trail.time = 0.16f;
-            trail.startWidth = 0.14f;
-            trail.endWidth = 0.01f;
-            trail.minVertexDistance = 0.02f;
-            Shader trailShader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
-            Material trailMat = new Material(trailShader);
-            trailMat.color = glowColor;
-            trail.material = trailMat;
-
+            trail.time = 0.18f;
+            trail.minVertexDistance = 0.015f;
+            trail.numCornerVertices = 4;
+            trail.numCapVertices = 4;
+            trail.widthCurve = new AnimationCurve(
+                new Keyframe(0f, 0.20f),
+                new Keyframe(0.35f, 0.12f),
+                new Keyframe(1f, 0.0f)
+            );
+            trail.material = ProceduralVfxFactory.CreateGlowParticleMaterial(glowColor * 2.2f, additive: true);
             var grad = new Gradient();
             grad.SetKeys(
-                new[] { new GradientColorKey(glowColor, 0f), new GradientColorKey(Color.white, 1f) },
-                new[] { new GradientAlphaKey(0.9f, 0f), new GradientAlphaKey(0f, 1f) }
+                new[]
+                {
+                    new GradientColorKey(Color.white, 0f),
+                    new GradientColorKey(glowColor, 0.35f),
+                    new GradientColorKey(glowColor, 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.95f, 0f),
+                    new GradientAlphaKey(0.55f, 0.45f),
+                    new GradientAlphaKey(0f, 1f)
+                }
             );
             trail.colorGradient = grad;
+
+            // 7. Slash Sparkle Emitter (emits glowing sparkles during fast slashes)
+            GameObject sparkGo = new GameObject("SlashSparks");
+            sparkGo.transform.SetParent(tipObj.transform, false);
+            ParticleSystem sparks = sparkGo.AddComponent<ParticleSystem>();
+            var sm = sparks.main;
+            sm.loop = true;
+            sm.simulationSpace = ParticleSystemSimulationSpace.World;
+            sm.startLifetime = new ParticleSystem.MinMaxCurve(0.20f, 0.42f);
+            sm.startSpeed = new ParticleSystem.MinMaxCurve(0.5f, 2.2f);
+            sm.startSize = new ParticleSystem.MinMaxCurve(0.04f, 0.11f);
+            sm.startColor = new ParticleSystem.MinMaxGradient(Color.white, glowColor);
+            sm.gravityModifier = 0.3f;
+            var se = sparks.emission;
+            se.rateOverTime = 0f;
+            sparks.GetComponent<ParticleSystemRenderer>().material =
+                ProceduralVfxFactory.CreateGlowParticleMaterial(glowColor * 2.4f, additive: true);
 
             return new SaberHand
             {
@@ -123,24 +209,11 @@ namespace SnowballChaos.Gameplay
                 Root = root.transform,
                 BladeTip = tipObj.transform,
                 Trail = trail,
-                StripeRenderers = renderers,
+                OuterSpiralMat = spiralMat,
+                SaberLight = ptLight,
+                SlashSparks = sparks,
                 AccentColor = glowColor
             };
-        }
-
-        private static void SetUnlitOrLitColor(Renderer r, Color baseCol, Color emissionCol)
-        {
-            Shader s = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            Material mat = new Material(s);
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
-            else mat.color = baseCol;
-
-            if (emissionCol.maxColorComponent > 0.01f && mat.HasProperty("_EmissionColor"))
-            {
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", emissionCol);
-            }
-            r.material = mat;
         }
 
         private void Update()
@@ -179,8 +252,40 @@ namespace SnowballChaos.Gameplay
                 SetSaberVisible(_rightSaber, false);
             }
 
+            AnimateSaberVfx(_leftSaber);
+            AnimateSaberVfx(_rightSaber);
+
             CheckSweptCollisions(_leftSaber);
             CheckSweptCollisions(_rightSaber);
+        }
+
+        private static void AnimateSaberVfx(SaberHand saber)
+        {
+            if (saber == null || !saber.IsVisible) return;
+
+            // Spin barber-pole stripes faster when slashing
+            float spinRate = saber.IsSlashing ? 2.6f : 0.55f;
+            saber.ScrollOffset = Mathf.Repeat(saber.ScrollOffset + Time.deltaTime * spinRate, 1f);
+            if (saber.OuterSpiralMat != null)
+            {
+                Vector2 off = new Vector2(0f, -saber.ScrollOffset);
+                saber.OuterSpiralMat.mainTextureOffset = off;
+                if (saber.OuterSpiralMat.HasProperty("_BaseMap"))
+                {
+                    saber.OuterSpiralMat.SetTextureOffset("_BaseMap", off);
+                }
+            }
+
+            if (saber.SaberLight != null)
+            {
+                saber.SaberLight.intensity = saber.IsSlashing ? 3.2f : 1.5f;
+            }
+
+            if (saber.SlashSparks != null)
+            {
+                var em = saber.SlashSparks.emission;
+                em.rateOverTime = saber.IsSlashing ? 55f : 8f;
+            }
         }
 
         private void UpdateHandFromJoints(
@@ -210,7 +315,6 @@ namespace SnowballChaos.Gameplay
                 Vector3 forearm = targetPos - elbowWorld;
                 if (forearm.sqrMagnitude > 0.0025f)
                 {
-                    // Aim blade along forearm direction with slight forward tilt toward incoming snowballs
                     Vector3 aimDir = (forearm.normalized + targetCamera.transform.forward * 0.25f).normalized;
                     targetRot = Quaternion.FromToRotation(Vector3.up, aimDir);
                 }
@@ -223,7 +327,7 @@ namespace SnowballChaos.Gameplay
             saber.IsSlashing = isSlashing;
             saber.Speed = speed;
             saber.Trail.emitting = true;
-            saber.Trail.startWidth = isSlashing ? 0.22f : 0.10f;
+            saber.Trail.widthMultiplier = isSlashing ? 1.35f : 0.75f;
         }
 
         private void UpdateMouseDebugSabers()
@@ -249,11 +353,11 @@ namespace SnowballChaos.Gameplay
 
             float speed = delta.magnitude / Mathf.Max(Time.deltaTime, 0.001f);
             bool mouseHeld = Mouse.current.leftButton.isPressed;
-            _rightSaber.IsSlashing = mouseHeld || speed > 2.0f;
+            _rightSaber.IsSlashing = mouseHeld || speed > 1.8f;
             _rightSaber.Speed = speed;
-            _rightSaber.Root.rotation = targetCamera.transform.rotation * Quaternion.Euler(15f, 0f, -25f);
+            _rightSaber.Root.rotation = targetCamera.transform.rotation * Quaternion.Euler(14f, 0f, -22f);
             _rightSaber.Trail.emitting = true;
-            _rightSaber.Trail.startWidth = _rightSaber.IsSlashing ? 0.22f : 0.10f;
+            _rightSaber.Trail.widthMultiplier = _rightSaber.IsSlashing ? 1.35f : 0.75f;
 #endif
         }
 
@@ -272,10 +376,11 @@ namespace SnowballChaos.Gameplay
                 return;
             }
 
+            if (projectileSpawner == null) return;
+
             Vector3 currHilt = saber.Root.position;
             Vector3 currTip = saber.BladeTip.position;
 
-            if (projectileSpawner == null) return;
             List<ProjectileEntity> activeList = projectileSpawner.ActiveProjectiles;
             for (int i = activeList.Count - 1; i >= 0; i--)
             {
