@@ -237,6 +237,11 @@ class AsyncCameraGrabber:
         else:
             self.cap = cv2.VideoCapture(source)
 
+        if not self.cap.isOpened() and isinstance(source, int) and source > 0:
+            print(f"[Camera] Index {source} not connected; falling back to camera 0...")
+            self.source = 0
+            self.cap = cv2.VideoCapture(0, backend) if backend is not None else cv2.VideoCapture(0)
+
         if not self.cap.isOpened():
             raise RuntimeError(f"Failed to open camera/video source: {source}")
 
@@ -918,7 +923,7 @@ def main() -> int:
         rotate_code=rotate_map[args.rotate],
     ).start()
     print(
-        f"[Camera] Opened source={source} ({grabber.actual_width}x{grabber.actual_height} @ {grabber.actual_fps:.1f}fps)"
+        f"[Camera] Opened source={grabber.source} ({grabber.actual_width}x{grabber.actual_height} @ {grabber.actual_fps:.1f}fps)"
     )
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
